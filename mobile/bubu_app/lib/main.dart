@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -175,9 +176,11 @@ class _BubuHomePageState extends State<BubuHomePage> {
   final ImagePicker _picker = ImagePicker();
   final VowelClassifier _classifier = VowelClassifier();
   final FlutterTts _tts = FlutterTts();
+  final Random _random = Random();
 
   Uint8List? _selectedImageBytes;
   PredictionResult? _prediction;
+  VowelExample? _currentExample;
   bool _isProcessing = false;
   String? _errorMessage;
 
@@ -292,22 +295,33 @@ class _BubuHomePageState extends State<BubuHomePage> {
     await _classifyBytes(bytes, picked.name);
   }
 
+  VowelExample _pickRandomExample(VowelInfo info, {VowelExample? exclude}) {
+    final pool = info.examples.length > 1 && exclude != null
+        ? info.examples.where((e) => e.word != exclude.word).toList()
+        : info.examples;
+    return pool[_random.nextInt(pool.length)];
+  }
+
   Future<void> _classifyBytes(Uint8List bytes, String filename) async {
     setState(() {
       _selectedImageBytes = bytes;
       _isProcessing = true;
       _prediction = null;
+      _currentExample = null;
       _errorMessage = null;
     });
 
     try {
       final result = await _classifier.predict(bytes, filename: filename);
       if (!mounted) return;
+      final info = kVowelContent[result.label];
+      final example = info != null ? _pickRandomExample(info) : null;
       setState(() {
         _prediction = result;
+        _currentExample = example;
         _isProcessing = false;
       });
-      await _speakVowel(result.label);
+      await _speakVowel(result.label, example: example);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -318,14 +332,23 @@ class _BubuHomePageState extends State<BubuHomePage> {
     }
   }
 
-  Future<void> _speakVowel(String letter) async {
+  Future<void> _nextExample(VowelInfo info) async {
+    final next = _pickRandomExample(info, exclude: _currentExample);
+    setState(() {
+      _currentExample = next;
+    });
+    await _speakVowel(info.letter, example: next);
+  }
+
+  Future<void> _speakVowel(String letter, {VowelExample? example}) async {
     final info = kVowelContent[letter];
     if (info == null) return;
+    final chosen = example ?? _pickRandomExample(info);
     if (!_voiceConfigured) {
       await _configureIndonesianVoice();
     }
     await _tts.stop();
-    await _tts.speak(info.spokenName);
+    await _tts.speak(info.spokenText(chosen));
   }
 
   @override
@@ -506,7 +529,7 @@ class _BubuHomePageState extends State<BubuHomePage> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '${vowelInfo.exampleEmoji}  ${vowelInfo.exampleWord}',
+                            '${(_currentExample ?? vowelInfo.examples.first).emoji}  ${(_currentExample ?? vowelInfo.examples.first).word}',
                             style: const TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.w600,
@@ -514,21 +537,51 @@ class _BubuHomePageState extends State<BubuHomePage> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          ElevatedButton.icon(
-                            onPressed: () => _speakVowel(vowelInfo.letter),
-                            icon: const Icon(Icons.volume_up_rounded),
-                            label: const Text('Dengarkan Suara'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: vowelInfo.cardColor,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 12,
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () => _speakVowel(
+                                  vowelInfo.letter,
+                                  example: _currentExample,
+                                ),
+                                icon: const Icon(Icons.volume_up_rounded),
+                                label: const Text('Dengarkan Suara'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: vowelInfo.cardColor,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
+                              ElevatedButton.icon(
+                                onPressed: () => _nextExample(vowelInfo),
+                                icon: const Icon(Icons.autorenew_rounded),
+                                label: const Text('Kata Lain'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.white.withOpacity(0.22),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    side: const BorderSide(
+                                        color: Colors.white70),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ],
                       ),
