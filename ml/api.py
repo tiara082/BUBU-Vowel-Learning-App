@@ -6,10 +6,9 @@ from PIL import Image, ImageOps
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from skimage.feature import hog
-from skimage.filters import threshold_local
+from skimage.filters import threshold_otsu
 from skimage.measure import label as cc_label, regionprops
 from skimage.morphology import closing, dilation
-from skimage.segmentation import clear_border
 
 MODEL_PATH = Path(__file__).resolve().parent / "artifacts" / "bubu_classical_model.joblib"
 
@@ -58,40 +57,39 @@ def preprocess_image(image_bytes, img_size=28):
 
     h, w = arr.shape
     center = arr[h // 5: 4 * h // 5, w // 5: 4 * w // 5]
-    block_size = min(35, (min(h, w) // 2) * 2 - 1)
-    if block_size < 3:
-        block_size = 3
+    border = np.concatenate([arr[0, :], arr[-1, :], arr[:, 0], arr[:, -1]])
 
-    # adaptive local threshold agar tahan bayangan & pencahayaan tidak merata
-    if np.percentile(center, 75) > 127.0:
-        local_thresh = threshold_local(arr, block_size=block_size, method="gaussian", offset=8)
-        mask = arr < local_thresh
+    # tentukan apakah latar kertas terang atau gelap
+    if np.percentile(center, 80) > 127.0:
+        bg_val = float(np.percentile(border, 75))
+        if bg_val < 127.0:
+            bg_val = float(np.percentile(center, 90))
+        diff = np.clip(bg_val - arr, 0.0, 255.0)
+        # tangkap baik coretan tipis maupun isi huruf abu-abu/berwarna
+        dyn_thresh = max(18.0, 0.12 * float(diff.max()))
+        mask = diff > dyn_thresh
     else:
-        local_thresh = threshold_local(arr, block_size=block_size, method="gaussian", offset=-8)
-        mask = arr > local_thresh
-
-    # buang bayangan/bingkai yang menempel di tepi gambar
-    cleared = clear_border(mask)
-    if np.any(cleared):
-        mask = cleared
+        bg_val = float(np.percentile(border, 25))
+        diff = np.clip(arr - bg_val, 0.0, 255.0)
+        thresh = threshold_otsu(diff) if diff.max() > diff.min() else 25.0
+        mask = diff > max(18.0, float(thresh) * 0.7)
 
     # sambungkan garis tipis yang terputus
     mask = closing(mask, np.ones((3, 3), dtype=bool))
 
-    # pilih komponen utama yang dekat dengan pusat gambar (abaikan bintik/pinggiran)
+    # buang noise bintik kecil, pertahankan komponen utama yang dekat pusat
     labeled = cc_label(mask)
     props = regionprops(labeled)
     if props:
         cy_img, cx_img = h / 2.0, w / 2.0
-        # skor tiap komponen: luas dibagi jarak ke pusat
         best_prop = max(
             props,
-            key=lambda p: p.area / (1.0 + np.hypot(p.centroid[0] - cy_img, p.centroid[1] - cx_img) / 20.0),
+            key=lambda p: p.area / (1.0 + np.hypot(p.centroid[0] - cy_img, p.centroid[1] - cx_img) / 25.0),
         )
         keep_mask = np.zeros_like(mask, dtype=bool)
         for p in props:
             dist = np.hypot(p.centroid[0] - best_prop.centroid[0], p.centroid[1] - best_prop.centroid[1])
-            if p.area >= best_prop.area * 0.08 and dist < max(h, w) * 0.45:
+            if p.area >= best_prop.area * 0.08 and dist < max(h, w) * 0.5:
                 keep_mask[labeled == p.label] = True
         mask = keep_mask
 
