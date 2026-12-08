@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from PIL import Image
 from skimage.feature import hog
+from skimage.morphology import dilation
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
@@ -23,7 +24,7 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 VOWELS = ["A", "E", "I", "O", "U", "a", "e", "i", "o", "u"]
 IMG_SIZE = 28
 SEED = 42
-MAX_PER_CLASS = 2000
+MAX_PER_CLASS = 2500
 
 # Mapping label standar EMNIST ByClass (0-9: 0..9, A-Z: 10..35, a-z: 36..61)
 EMNIST_BYCLASS_VOWELS = {
@@ -100,7 +101,11 @@ def augment_img(arr, rng):
     px = int((IMG_SIZE - new_size) / 2 + tx)
     py = int((IMG_SIZE - new_size) / 2 + ty)
     canvas.paste(resized, (px, py))
-    return np.asarray(canvas, dtype=np.float32) / 255.0
+    out = np.asarray(canvas, dtype=np.float32) / 255.0
+    # sesekali tebalkan coretan agar mirip tulisan spidol / hasil kamera
+    if rng.random() < 0.35:
+        out = dilation(out, np.ones((2, 2), dtype=bool))
+    return out
 
 
 def extract_hog_features(images):
@@ -193,15 +198,15 @@ def main():
     models = {
         "SVM": Pipeline([
             ("scaler", StandardScaler()),
-            ("pca", PCA(n_components=128, random_state=SEED)),
-            ("clf", SVC(kernel="rbf", C=5.0, gamma="scale", random_state=SEED)),
+            ("pca", PCA(n_components=256, random_state=SEED)),
+            ("clf", SVC(kernel="rbf", C=8.0, gamma="scale", random_state=SEED)),
         ]),
         "Random Forest": Pipeline([
-            ("clf", RandomForestClassifier(n_estimators=200, random_state=SEED, n_jobs=-1)),
+            ("clf", RandomForestClassifier(n_estimators=300, random_state=SEED, n_jobs=-1)),
         ]),
         "KNN": Pipeline([
             ("scaler", StandardScaler()),
-            ("pca", PCA(n_components=128, random_state=SEED)),
+            ("pca", PCA(n_components=256, random_state=SEED)),
             ("clf", KNeighborsClassifier(n_neighbors=5, weights="distance", n_jobs=-1)),
         ]),
     }
@@ -222,7 +227,10 @@ def main():
 
     print(f"\nModel terbaik: {best_name} (Val Acc: {best_val:.4f})")
     test_pred = best_model.predict(f_test)
-    print(f"Test Accuracy: {accuracy_score(y_test, test_pred):.4f}")
+    print(f"Test Accuracy (10 Kelas): {accuracy_score(y_test, test_pred):.4f}")
+    # Akurasi vokal (A/a, E/e, I/i, O/o, U/u digabung sesuai tampilan aplikasi)
+    vowel_acc = accuracy_score(y_test % 5, test_pred % 5)
+    print(f"Test Accuracy (5 Huruf Vokal): {vowel_acc:.4f}")
     print(classification_report(y_test, test_pred, target_names=VOWELS))
 
     plot_confusion_matrix(y_test, test_pred, best_name)
