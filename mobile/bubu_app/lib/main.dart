@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -187,11 +187,43 @@ class _BubuHomePageState extends State<BubuHomePage> {
     _initApp();
   }
 
+  bool _voiceConfigured = false;
+
   Future<void> _initApp() async {
-    await _tts.setLanguage('id-ID');
-    await _tts.setSpeechRate(0.45);
-    await _tts.setPitch(1.1);
+    await _configureIndonesianVoice();
     await _classifier.checkHealth();
+  }
+
+  Future<void> _configureIndonesianVoice() async {
+    await _tts.setLanguage('id-ID');
+    await _tts.setSpeechRate(kIsWeb ? 0.92 : 0.48);
+    await _tts.setPitch(1.05);
+
+    try {
+      final voices = await _tts.getVoices;
+      if (voices is List) {
+        Map<String, String>? chosen;
+        for (final v in voices) {
+          if (v is Map) {
+            final locale = (v['locale'] ?? '').toString().toLowerCase();
+            final name = (v['name'] ?? '').toString();
+            if (locale.startsWith('id') ||
+                name.toLowerCase().contains('indonesia')) {
+              chosen = {'name': name, 'locale': (v['locale'] ?? 'id-ID').toString()};
+              // Utamakan voice Google / Natural jika ada
+              if (name.toLowerCase().contains('google') ||
+                  name.toLowerCase().contains('natural')) {
+                break;
+              }
+            }
+          }
+        }
+        if (chosen != null) {
+          await _tts.setVoice(chosen);
+          _voiceConfigured = true;
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _showServerUrlDialog() async {
@@ -289,6 +321,9 @@ class _BubuHomePageState extends State<BubuHomePage> {
   Future<void> _speakVowel(String letter) async {
     final info = kVowelContent[letter];
     if (info == null) return;
+    if (!_voiceConfigured) {
+      await _configureIndonesianVoice();
+    }
     await _tts.stop();
     await _tts.speak(info.spokenName);
   }

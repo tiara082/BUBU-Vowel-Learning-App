@@ -22,7 +22,7 @@ const Map<String, VowelInfo> kVowelContent = {
   'A': VowelInfo(
     letter: 'A',
     displayPair: 'A  a',
-    spokenName: 'A. A untuk Apel.',
+    spokenName: 'A untuk Apel',
     exampleWord: 'Apel',
     exampleEmoji: '🍎',
     cardColor: Color(0xFFFF7043),
@@ -30,7 +30,7 @@ const Map<String, VowelInfo> kVowelContent = {
   'I': VowelInfo(
     letter: 'I',
     displayPair: 'I  i',
-    spokenName: 'I. I untuk Ikan.',
+    spokenName: 'I untuk Ikan',
     exampleWord: 'Ikan',
     exampleEmoji: '🐟',
     cardColor: Color(0xFF29B6F6),
@@ -38,7 +38,7 @@ const Map<String, VowelInfo> kVowelContent = {
   'U': VowelInfo(
     letter: 'U',
     displayPair: 'U  u',
-    spokenName: 'U. U untuk Ular.',
+    spokenName: 'U untuk Ular',
     exampleWord: 'Ular',
     exampleEmoji: '🐍',
     cardColor: Color(0xFF66BB6A),
@@ -46,7 +46,7 @@ const Map<String, VowelInfo> kVowelContent = {
   'E': VowelInfo(
     letter: 'E',
     displayPair: 'E  e',
-    spokenName: 'E. E untuk Ember.',
+    spokenName: 'E untuk Ember',
     exampleWord: 'Ember',
     exampleEmoji: '🪣',
     cardColor: Color(0xFFFFCA28),
@@ -54,7 +54,7 @@ const Map<String, VowelInfo> kVowelContent = {
   'O': VowelInfo(
     letter: 'O',
     displayPair: 'O  o',
-    spokenName: 'O. O untuk Obat.',
+    spokenName: 'O untuk Obat',
     exampleWord: 'Obat',
     exampleEmoji: '💊',
     cardColor: Color(0xFFAB47BC),

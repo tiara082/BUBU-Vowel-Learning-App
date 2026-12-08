@@ -6,8 +6,10 @@ from PIL import Image, ImageOps
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from skimage.feature import hog
-from skimage.filters import threshold_otsu
-from skimage.morphology import dilation, square
+from skimage.filters import threshold_local
+from skimage.measure import label as cc_label, regionprops
+from skimage.morphology import closing, dilation
+from skimage.segmentation import clear_border
 
 MODEL_PATH = Path(__file__).resolve().parent / "artifacts" / "bubu_classical_model.joblib"
 
@@ -42,24 +44,61 @@ def preprocess_image(image_bytes, img_size=28):
         pil_img = Image.alpha_composite(bg, pil_img.convert("RGBA"))
 
     gray = pil_img.convert("L")
-    # perkecil dulu kalau foto kamera terlalu besar biar prosesnya cepat
-    gray.thumbnail((256, 256), Image.Resampling.BILINEAR)
+
+    # kalau foto non-kotak (misal foto kamera HP/galeri penuh), ambil area tengah 75%
+    gw, gh = gray.size
+    if max(gw, gh) / max(1, min(gw, gh)) > 1.15:
+        side = int(min(gw, gh) * 0.75)
+        left = (gw - side) // 2
+        top = (gh - side) // 2
+        gray = gray.crop((left, top, left + side, top + side))
+
+    gray.thumbnail((200, 200), Image.Resampling.BILINEAR)
     arr = np.asarray(gray, dtype=np.float32)
 
-    # kalau background terang (kertas putih), invert biar tulisan jadi putih di latar hitam
-    if np.median(arr) > 127.0:
-        arr = 255.0 - arr
+    h, w = arr.shape
+    center = arr[h // 5: 4 * h // 5, w // 5: 4 * w // 5]
+    block_size = min(35, (min(h, w) // 2) * 2 - 1)
+    if block_size < 3:
+        block_size = 3
 
-    # bersihkan noise background pakai Otsu thresholding
-    if arr.max() > arr.min():
-        thresh = threshold_otsu(arr)
-        mask = arr > thresh
-        # tebalkan sedikit coretan tipis sebelum di-resize ke 20x20
-        if min(arr.shape) >= 64:
-            mask = dilation(mask, square(3))
-        clean = np.where(mask, arr, 0.0)
+    # adaptive local threshold agar tahan bayangan & pencahayaan tidak merata
+    if np.percentile(center, 75) > 127.0:
+        local_thresh = threshold_local(arr, block_size=block_size, method="gaussian", offset=8)
+        mask = arr < local_thresh
     else:
-        clean = arr
+        local_thresh = threshold_local(arr, block_size=block_size, method="gaussian", offset=-8)
+        mask = arr > local_thresh
+
+    # buang bayangan/bingkai yang menempel di tepi gambar
+    cleared = clear_border(mask)
+    if np.any(cleared):
+        mask = cleared
+
+    # sambungkan garis tipis yang terputus
+    mask = closing(mask, np.ones((3, 3), dtype=bool))
+
+    # pilih komponen utama yang dekat dengan pusat gambar (abaikan bintik/pinggiran)
+    labeled = cc_label(mask)
+    props = regionprops(labeled)
+    if props:
+        cy_img, cx_img = h / 2.0, w / 2.0
+        # skor tiap komponen: luas dibagi jarak ke pusat
+        best_prop = max(
+            props,
+            key=lambda p: p.area / (1.0 + np.hypot(p.centroid[0] - cy_img, p.centroid[1] - cx_img) / 20.0),
+        )
+        keep_mask = np.zeros_like(mask, dtype=bool)
+        for p in props:
+            dist = np.hypot(p.centroid[0] - best_prop.centroid[0], p.centroid[1] - best_prop.centroid[1])
+            if p.area >= best_prop.area * 0.08 and dist < max(h, w) * 0.45:
+                keep_mask[labeled == p.label] = True
+        mask = keep_mask
+
+    if min(arr.shape) >= 48:
+        mask = dilation(mask, np.ones((3, 3), dtype=bool))
+
+    clean = mask.astype(np.float32) * 255.0
 
     # crop ke bounding box huruf lalu pusatkan di kanvas 28x28 (margin 4px, sama seperti EMNIST)
     coords = np.argwhere(clean > 0)
@@ -68,12 +107,12 @@ def preprocess_image(image_bytes, img_size=28):
         y1, x1 = coords.max(axis=0) + 1
         cropped = clean[y0:y1, x0:x1]
 
-        h, w = cropped.shape
-        side = max(h, w)
+        ch, cw = cropped.shape
+        side = max(ch, cw)
         square_canvas = np.zeros((side, side), dtype=np.float32)
-        sy = (side - h) // 2
-        sx = (side - w) // 2
-        square_canvas[sy:sy + h, sx:sx + w] = cropped
+        sy = (side - ch) // 2
+        sx = (side - cw) // 2
+        square_canvas[sy:sy + ch, sx:sx + cw] = cropped
 
         inner_size = img_size - 8  # 20x20
         pil_inner = Image.fromarray(square_canvas.astype(np.uint8), mode="L").resize(

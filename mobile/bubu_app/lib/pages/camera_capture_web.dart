@@ -165,14 +165,29 @@ class _CameraCapturePageState extends State<CameraCapturePage> {
     setState(() => _isTakingPhoto = true);
 
     try {
-      final w = _video.videoWidth > 0 ? _video.videoWidth : 640;
-      final h = _video.videoHeight > 0 ? _video.videoHeight : 480;
+      final vw = _video.videoWidth > 0 ? _video.videoWidth : 640;
+      final vh = _video.videoHeight > 0 ? _video.videoHeight : 480;
+
+      // Crop ke kotak panduan di tengah (65% dari sisi terpendek) agar latar ruangan tidak ikut
+      final side = ((vw < vh ? vw : vh) * 0.65).round();
+      final sx = ((vw - side) / 2).round();
+      final sy = ((vh - side) / 2).round();
 
       final canvas = web.HTMLCanvasElement()
-        ..width = w
-        ..height = h;
+        ..width = side
+        ..height = side;
       final ctx = canvas.getContext('2d')! as web.CanvasRenderingContext2D;
-      ctx.drawImage(_video, 0, 0, w.toDouble(), h.toDouble());
+      ctx.drawImage(
+        _video,
+        sx.toDouble(),
+        sy.toDouble(),
+        side.toDouble(),
+        side.toDouble(),
+        0,
+        0,
+        side.toDouble(),
+        side.toDouble(),
+      );
 
       final dataUrl = canvas.toDataURL('image/png');
       final base64Part = dataUrl.split(',').last;
@@ -251,7 +266,13 @@ class _CameraCapturePageState extends State<CameraCapturePage> {
                               ],
                             ),
                           )
-                        : HtmlElementView(viewType: _viewType),
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              HtmlElementView(viewType: _viewType),
+                              const _CameraGuideOverlay(),
+                            ],
+                          ),
               ),
             ),
             Container(
@@ -287,6 +308,62 @@ class _CameraCapturePageState extends State<CameraCapturePage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CameraGuideOverlay extends StatelessWidget {
+  const _CameraGuideOverlay();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final minSide = constraints.maxWidth < constraints.maxHeight
+              ? constraints.maxWidth
+              : constraints.maxHeight;
+          final boxSize = minSide * 0.65;
+          return Stack(
+            children: [
+              Center(
+                child: Container(
+                  width: boxSize,
+                  height: boxSize,
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: const Color(0xFFFFCA28),
+                      width: 3,
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 16,
+                left: 16,
+                right: 16,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.65),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Text(
+                      'Posisikan 1 huruf vokal di dalam kotak',
+                      style: TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
