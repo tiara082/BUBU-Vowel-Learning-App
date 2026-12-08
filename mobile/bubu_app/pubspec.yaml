@@ -39,6 +39,7 @@ dependencies:
   flutter_tts: ^4.2.5
   http: ^1.6.0
   camera: ^0.11.0+2
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

@@ -234,11 +234,11 @@ class _BubuHomePageState extends State<BubuHomePage> {
   }
 
   Future<void> _openCamera() async {
-    final picked = await Navigator.of(context).push<XFile>(
+    final bytes = await Navigator.of(context).push<Uint8List>(
       MaterialPageRoute(builder: (_) => const CameraCapturePage()),
     );
-    if (picked == null) return;
-    await _classifyXFile(picked);
+    if (bytes == null) return;
+    await _classifyBytes(bytes, 'camera.png');
   }
 
   Future<void> _pickFromGallery() async {
@@ -256,11 +256,11 @@ class _BubuHomePageState extends State<BubuHomePage> {
       return;
     }
     if (picked == null) return;
-    await _classifyXFile(picked);
+    final bytes = await picked.readAsBytes();
+    await _classifyBytes(bytes, picked.name);
   }
 
-  Future<void> _classifyXFile(XFile picked) async {
-    final bytes = await picked.readAsBytes();
+  Future<void> _classifyBytes(Uint8List bytes, String filename) async {
     setState(() {
       _selectedImageBytes = bytes;
       _isProcessing = true;
@@ -269,7 +269,7 @@ class _BubuHomePageState extends State<BubuHomePage> {
     });
 
     try {
-      final result = await _classifier.predict(bytes, filename: picked.name);
+      final result = await _classifier.predict(bytes, filename: filename);
       if (!mounted) return;
       setState(() {
         _prediction = result;
