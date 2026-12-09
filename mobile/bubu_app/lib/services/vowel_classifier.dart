@@ -3,14 +3,18 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 class PredictionResult {
+  final bool found;
   final String label;
   final double confidence;
   final String modelName;
+  final String? message;
 
   const PredictionResult({
+    required this.found,
     required this.label,
     required this.confidence,
     required this.modelName,
+    this.message,
   });
 }
 
@@ -52,7 +56,20 @@ class VowelClassifier {
     }
 
     final data = jsonDecode(body) as Map<String, dynamic>;
+    final found = data['found'] != false;
+    if (!found) {
+      return PredictionResult(
+        found: false,
+        label: '',
+        confidence: 0.0,
+        modelName: 'Classical ML',
+        message: (data['message'] as String?) ??
+            'Objek huruf tidak terdeteksi. Coba lagi ya!',
+      );
+    }
+
     return PredictionResult(
+      found: true,
       label: (data['label'] as String).toUpperCase(),
       confidence: (data['confidence'] as num).toDouble(),
       modelName: (data['model_name'] as String?) ?? 'Classical ML',

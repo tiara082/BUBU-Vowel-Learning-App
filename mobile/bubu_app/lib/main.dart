@@ -102,28 +102,23 @@ class _SplashScreenState extends State<SplashScreen>
                 ScaleTransition(
                   scale: _scaleAnim,
                   child: Container(
-                    width: 120,
-                    height: 120,
+                    width: 164,
+                    height: 164,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFF7043),
-                      borderRadius: BorderRadius.circular(32),
+                      borderRadius: BorderRadius.circular(38),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFF7043).withOpacity(0.35),
-                          blurRadius: 20,
+                          color: const Color(0xFFFF9800).withOpacity(0.28),
+                          blurRadius: 24,
                           offset: const Offset(0, 10),
                         ),
                       ],
                     ),
-                    child: const Center(
-                      child: Text(
-                        'Aa',
-                        style: TextStyle(
-                          fontSize: 54,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          letterSpacing: 1,
-                        ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(38),
+                      child: Image.asset(
+                        'assets/images/bubu_logo.png',
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),
@@ -193,6 +188,10 @@ class _BubuHomePageState extends State<BubuHomePage> {
   bool _voiceConfigured = false;
 
   Future<void> _initApp() async {
+    _tts.setErrorHandler((msg) {
+      // Abaikan error sementara SpeechSynthesis Web dan reset voice ke default id-ID
+      _voiceConfigured = false;
+    });
     await _configureIndonesianVoice();
     await _classifier.checkHealth();
   }
@@ -212,9 +211,12 @@ class _BubuHomePageState extends State<BubuHomePage> {
             final name = (v['name'] ?? '').toString();
             if (locale.startsWith('id') ||
                 name.toLowerCase().contains('indonesia')) {
-              chosen = {'name': name, 'locale': (v['locale'] ?? 'id-ID').toString()};
-              // Utamakan voice Google / Natural jika ada
-              if (name.toLowerCase().contains('google') ||
+              chosen = {
+                'name': name,
+                'locale': (v['locale'] ?? 'id-ID').toString(),
+              };
+              // Utamakan voice lokal Microsoft / offline agar tidak gagal saat jaringan lambat
+              if (name.toLowerCase().contains('microsoft') ||
                   name.toLowerCase().contains('natural')) {
                 break;
               }
@@ -314,6 +316,16 @@ class _BubuHomePageState extends State<BubuHomePage> {
     try {
       final result = await _classifier.predict(bytes, filename: filename);
       if (!mounted) return;
+      if (!result.found) {
+        setState(() {
+          _prediction = null;
+          _currentExample = null;
+          _isProcessing = false;
+          _errorMessage =
+              result.message ?? 'Objek huruf tidak terdeteksi. Coba lagi ya!';
+        });
+        return;
+      }
       final info = kVowelContent[result.label];
       final example = info != null ? _pickRandomExample(info) : null;
       setState(() {
@@ -344,11 +356,15 @@ class _BubuHomePageState extends State<BubuHomePage> {
     final info = kVowelContent[letter];
     if (info == null) return;
     final chosen = example ?? _pickRandomExample(info);
-    if (!_voiceConfigured) {
-      await _configureIndonesianVoice();
-    }
-    await _tts.stop();
-    await _tts.speak(info.spokenText(chosen));
+    try {
+      if (!_voiceConfigured) {
+        await _configureIndonesianVoice();
+      }
+      if (!kIsWeb) {
+        await _tts.stop();
+      }
+      await _tts.speak(info.spokenText(chosen));
+    } catch (_) {}
   }
 
   @override

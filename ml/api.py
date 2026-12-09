@@ -5,6 +5,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from scipy.ndimage import gaussian_filter
 from skimage.feature import hog
 from skimage.filters import threshold_otsu
 from skimage.measure import label as cc_label, regionprops
@@ -56,30 +57,42 @@ def preprocess_image(image_bytes, img_size=28):
     arr = np.asarray(gray, dtype=np.float32)
 
     h, w = arr.shape
-    center = arr[h // 5: 4 * h // 5, w // 5: 4 * w // 5]
     border = np.concatenate([arr[0, :], arr[-1, :], arr[:, 0], arr[:, -1]])
 
-    # tentukan apakah latar kertas terang atau gelap
-    if np.percentile(center, 80) > 127.0:
-        bg_val = float(np.percentile(border, 75))
-        if bg_val < 127.0:
-            bg_val = float(np.percentile(center, 90))
-        diff = np.clip(bg_val - arr, 0.0, 255.0)
-        # tangkap baik coretan tipis maupun isi huruf abu-abu/berwarna
-        dyn_thresh = max(18.0, 0.12 * float(diff.max()))
-        mask = diff > dyn_thresh
-    else:
-        bg_val = float(np.percentile(border, 25))
-        diff = np.clip(arr - bg_val, 0.0, 255.0)
+    # estimasi permukaan pencahayaan kertas (hilangkan bayangan & gradasi cahaya)
+    bg_surface = gaussian_filter(arr, sigma=max(18.0, min(h, w) * 0.18))
+
+    # tentukan latar terang vs gelap dari tepi gambar agar huruf besar di tengah tidak terbalik
+    if np.median(border) > 115.0:
+        diff = np.clip(bg_surface - arr, 0.0, 255.0)
         thresh = threshold_otsu(diff) if diff.max() > diff.min() else 25.0
-        mask = diff > max(18.0, float(thresh) * 0.7)
+        mask = diff > max(20.0, float(thresh) * 0.85)
+    else:
+        diff = np.clip(arr - bg_surface, 0.0, 255.0)
+        thresh = threshold_otsu(diff) if diff.max() > diff.min() else 25.0
+        mask = diff > max(20.0, float(thresh) * 0.8)
+
+    # hitung komponen sebelum closing untuk deteksi latar terlalu ramai (selfie/ruangan)
+    raw_props = [p for p in regionprops(cc_label(mask)) if p.area >= 15]
 
     # sambungkan garis tipis yang terputus
     mask = closing(mask, np.ones((3, 3), dtype=bool))
 
-    # buang noise bintik kecil, pertahankan komponen utama yang dekat pusat
+    # cek apakah gambar kosong atau terlalu ramai (bukan objek 1 huruf, misal wajah/ruangan)
+    fg_ratio = float(mask.mean())
+    border_px = int(mask[0, :].sum() + mask[-1, :].sum() + mask[:, 0].sum() + mask[:, -1].sum())
+    border_ratio = border_px / max(1, 2 * (h + w))
+
     labeled = cc_label(mask)
     props = regionprops(labeled)
+    sig_props = [p for p in props if p.area >= 15]
+
+    if diff.max() < 25.0 or fg_ratio < 0.002 or not sig_props:
+        raise ValueError("Objek huruf tidak terdeteksi. Coba foto lebih dekat dan jelas ya!")
+    if (fg_ratio > 0.32 and len(raw_props) >= 4) or (border_ratio > 0.25 and len(raw_props) >= 4) or len(raw_props) > 14:
+        raise ValueError("Objek huruf tidak jelas atau latar terlalu ramai. Arahkan hanya ke 1 huruf ya!")
+
+    # buang noise bintik kecil, pertahankan komponen utama yang dekat pusat
     if props:
         cy_img, cx_img = h / 2.0, w / 2.0
         best_prop = max(
@@ -157,7 +170,14 @@ async def predict(file: UploadFile = File(...)):
         raise HTTPException(status_code=503, detail="Model belum tersedia.")
 
     image_bytes = await file.read()
-    features = preprocess_image(image_bytes, img_size=model_bundle["img_size"])
+    try:
+        features = preprocess_image(image_bytes, img_size=model_bundle["img_size"])
+    except ValueError as e:
+        return {
+            "found": False,
+            "message": str(e),
+        }
+
     clf = model_bundle["model"]
     labels = model_bundle["labels"]
 
@@ -167,6 +187,7 @@ async def predict(file: UploadFile = File(...)):
         confidence = float(clf.predict_proba(features)[0][pred_idx])
 
     return {
+        "found": True,
         "label": labels[pred_idx],
         "confidence": confidence,
         "model_name": model_bundle["model_name"],
